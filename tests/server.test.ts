@@ -11,7 +11,7 @@ let server: Server;
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ auth: { getUser: async (token: string) => {
-    const emails: Record<string, string> = { buyer: 'buyer@example.com', 'other-id': 'buyer@example.com', partner: 'partner@brand.co.uk', unknown: 'nobody@example.com', pending: 'pending@example.com' };
+    const emails: Record<string, string> = { buyer: 'buyer@example.com', 'other-id': 'buyer@example.com', sandbox: 'sandbox@example.com', partner: 'partner@brand.co.uk', unknown: 'nobody@example.com', pending: 'pending@example.com' };
     const email = emails[token];
     return email
       ? { data: { user: { id: token, email, email_confirmed_at: token === 'pending' ? null : '2026-01-01' } }, error: null }
@@ -28,6 +28,7 @@ beforeAll(async () => {
   process.env.SUPER_ADMIN_EMAIL = 'admin@mercenta.co.uk';
   process.env.SUPER_ADMIN_PASSWORD = 'correct-horse-battery';
   process.env.ADMIN_JWT_SECRET = 'test-jwt-secret';
+  process.env.ENCRYPTION_KEY = 'test-encryption-key';
   const { default: app } = await import('../server/index.ts');
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
@@ -163,6 +164,41 @@ describe('auth + billing flow', () => {
     });
     const json = (await res.json()) as { subscriber: { access_tier: string } };
     expect(json.subscriber.access_tier).toBe('open_source_free');
+  });
+
+  it('saves dummy Stripe and sandbox PayPal credentials as simulated and never reports them as live', async () => {
+    const token = await adminToken();
+    const adminHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+    const stripeSetup = await api('/api/admin/setup/stripe', {
+      method: 'POST', headers: adminHeaders, body: JSON.stringify({ secretKey: 'sk_test_dummy_pulse_key' }),
+    });
+    const stripeSetupJson = await stripeSetup.json() as { ok: boolean; mode: string; priceIds?: Record<string, unknown> };
+    expect(stripeSetup.status).toBe(200);
+    expect(stripeSetupJson).toMatchObject({ ok: true, mode: 'simulated' });
+    expect(Object.keys(stripeSetupJson.priceIds ?? {}).length).toBeGreaterThan(0);
+
+    const paypalSetup = await api('/api/admin/setup/paypal', {
+      method: 'POST', headers: adminHeaders, body: JSON.stringify({ clientId: 'sb-dummy-paypal-client', clientSecret: 'dummy-paypal-secret' }),
+    });
+    const paypalSetupJson = await paypalSetup.json() as { ok: boolean; mode: string; planIds?: { monthly: string; annual: string } };
+    expect(paypalSetup.status).toBe(200);
+    expect(paypalSetupJson).toMatchObject({ ok: true, mode: 'simulated' });
+    expect(paypalSetupJson.planIds).toBeDefined();
+
+    const signup = await api('/api/auth/signup', { method: 'POST', headers: authHeaders('sandbox'), body: JSON.stringify({ fullName: 'Sandbox Buyer' }) });
+    expect(signup.status).toBe(200);
+    for (const provider of ['stripe', 'paypal']) {
+      const checkout = await api('/api/billing/checkout', {
+        method: 'POST', headers: authHeaders('sandbox'), body: JSON.stringify({ billingCycle: 'monthly', provider }),
+      });
+      const checkoutJson = await checkout.json() as { mode?: string };
+      expect(checkout.status).toBe(200);
+      expect(checkoutJson.mode).toBe('simulated');
+    }
+    const portal = await api('/api/billing/portal', { method: 'POST', headers: authHeaders('sandbox'), body: '{}' });
+    const portalJson = await portal.json() as { mode?: string };
+    expect(portal.status).toBe(200);
+    expect(portalJson.mode).toBe('simulated');
   });
 
   it('rejects sign-in for unknown accounts', async () => {

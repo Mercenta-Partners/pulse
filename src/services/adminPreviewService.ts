@@ -348,13 +348,26 @@ export function createInitialAdminPreviewState(): AdminPreviewState {
   };
 }
 
+function withoutCredentials(state: AdminPreviewState): AdminPreviewState {
+  return {
+    ...state,
+    setup: {
+      ...state.setup,
+      spApi: { ...state.setup.spApi, lwaClientSecret: '', refreshToken: '' },
+      stripe: { ...state.setup.stripe, secretKey: '' },
+      paypal: { ...state.setup.paypal, clientSecret: '' },
+      wise: { ...state.setup.wise, apiToken: '' },
+    },
+  };
+}
+
 export function loadAdminPreviewState(): AdminPreviewState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialAdminPreviewState();
     const parsed = JSON.parse(raw) as Partial<AdminPreviewState>;
     if (parsed && parsed.setup && Array.isArray(parsed.subscribers) && Array.isArray(parsed.leads)) {
-      return parsed as AdminPreviewState;
+      return withoutCredentials(parsed as AdminPreviewState);
     }
   } catch {
     // Ignore malformed local preview state
@@ -364,7 +377,7 @@ export function loadAdminPreviewState(): AdminPreviewState {
 
 export function saveAdminPreviewState(state: AdminPreviewState): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutCredentials(state)));
   } catch {
     // Ignore quota errors
   }

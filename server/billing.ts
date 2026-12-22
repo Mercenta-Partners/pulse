@@ -77,6 +77,7 @@ export interface ProvisionResult {
   mode: 'live' | 'simulated';
   detail: string;
   priceIds?: Record<string, { monthly: string; annual: string }>;
+  planIds?: { monthly: string; annual: string };
   webhookEndpoint?: string;
 }
 
@@ -235,9 +236,15 @@ export async function createStripePortalSession(params: {
 // PayPal
 // ---------------------------------------------------------------------------
 
-export async function getPayPalCredentials(): Promise<{ clientId: string; clientSecret: string } | null> {
+export async function getPayPalCredentials(): Promise<{ clientId: string; clientSecret: string; planIds?: { monthly: string; annual: string } } | null> {
   const cfg = await getDecryptedConfig('paypal');
-  if (cfg?.clientId && cfg.clientSecret) return { clientId: cfg.clientId, clientSecret: cfg.clientSecret };
+  if (cfg?.clientId && cfg.clientSecret) {
+    return {
+      clientId: cfg.clientId,
+      clientSecret: cfg.clientSecret,
+      ...(cfg.monthlyPlanId && cfg.annualPlanId ? { planIds: { monthly: cfg.monthlyPlanId, annual: cfg.annualPlanId } } : {}),
+    };
+  }
   const clientId = process.env.PAYPAL_CLIENT_ID;
   const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
   if (clientId && clientSecret) return { clientId, clientSecret };
@@ -262,6 +269,7 @@ export async function provisionPayPal(
       ok: true,
       mode: 'simulated',
       detail: 'Simulated: PayPal monthly (£19) + annual (£180) subscription plans provisioned, webhook registered (sandbox credentials).',
+      planIds: { monthly: 'PULSE-MONTHLY-SIM', annual: 'PULSE-ANNUAL-SIM' },
       webhookEndpoint: `${appUrl}/api/webhooks/paypal`,
     };
   }
@@ -318,14 +326,64 @@ export async function provisionPayPal(
     makePlan('Pulse Annual', 'YEAR', String(PRICE_GBP_ANNUAL_PER_MONTH * 12)),
   ]);
   const ok = monthlyRes.ok && annualRes.ok;
+  const monthly = ok ? (await monthlyRes.json() as { id: string }) : null;
+  const annual = ok ? (await annualRes.json() as { id: string }) : null;
   return {
     ok,
     mode: 'live',
+    planIds: ok && monthly && annual ? { monthly: monthly.id, annual: annual.id } : undefined,
     detail: ok
       ? 'Live: PayPal monthly + annual subscription plans provisioned.'
       : `PayPal plan creation failed (${monthlyRes.status}/${annualRes.status}).`,
     webhookEndpoint: `${appUrl}/api/webhooks/paypal`,
   };
+}
+
+export async function createPayPalSubscription(params: {
+  clientId: string;
+  clientSecret: string;
+  planId: string;
+  email: string;
+  userId: string;
+  appUrl: string;
+}): Promise<{ ok: boolean; mode: 'live' | 'simulated'; url: string; subscriptionId: string }> {
+  if (isTestPayPalCredentials(params.clientId)) {
+    return {
+      ok: true,
+      mode: 'simulated',
+      url: `${params.appUrl}/app?checkout=paypal&subscription=simulated`,
+      subscriptionId: 'pp-sim-subscription',
+    };
+  }
+  const tokenRes = await fetch('https://api-m.paypal.com/v1/oauth2/token', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${params.clientId}:${params.clientSecret}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: 'grant_type=client_credentials',
+  });
+  if (!tokenRes.ok) throw new Error(`PayPal OAuth failed (${tokenRes.status}).`);
+  const { access_token: accessToken } = await tokenRes.json() as { access_token: string };
+  const response = await fetch('https://api-m.paypal.com/v1/billing/subscriptions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      plan_id: params.planId,
+      custom_id: params.userId,
+      subscriber: { email_address: params.email },
+      application_context: {
+        return_url: `${params.appUrl}/app?checkout=success`,
+        cancel_url: `${params.appUrl}/?checkout=cancelled`,
+        user_action: 'SUBSCRIBE_NOW',
+      },
+    }),
+  });
+  if (!response.ok) throw new Error(`PayPal subscription creation failed (${response.status}).`);
+  const subscription = await response.json() as { id: string; links?: Array<{ rel: string; href: string }> };
+  const approve = subscription.links?.find(link => link.rel === 'approve')?.href;
+  if (!subscription.id || !approve) throw new Error('PayPal did not return an approval link.');
+  return { ok: true, mode: 'live', url: approve, subscriptionId: subscription.id };
 }
 
 /** 1-click PayPal refund for a captured subscription payment. */
