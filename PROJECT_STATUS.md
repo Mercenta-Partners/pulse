@@ -1,5 +1,7 @@
 # PROJECT_STATUS — Pulse
 
+**Session 2026-12-22 — PayPal sandbox keys stored; Wise & Payoneer setup step retired.** The owner supplied PayPal credentials (stored at `~/.config/mercenta/paypal.env`, outside every repo, never printed) and a read-only token check confirmed they are **SANDBOX** (sandbox host HTTP 200, live host HTTP 401 invalid_client). Because they do not start with `sb-`, the old prefix rule would have called them LIVE; PayPal environment is now decided by **asking PayPal** (`detectPayPalEnvironment` in `server/billing.ts`, sandbox host first then live host). The Admin Setup wizard's "4. Wise & Payoneer" step was removed (owner decision 2026-12-22 — Wise and Payoneer are backend rails behind Stripe and PayPal and need no setup): `/api/admin/setup/wise`, `fetchWiseBalances` and `WISE_API_TOKEN` are gone with an absence guard. PR #6 merged (`cc197b8`); `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` set as Fly secrets and applied by the deploy; live `https://pulse.mercenta.co.uk/api/health` → ok, live bundle carries **0** occurrences of "Wise & Payoneer". Gates: `tsc` 0 · vitest **63/63** · build ok · validate ok; new `tests/paypal-environment.test.ts` (6 tests) mutation-proved twice (sandbox probe disabled → 1 failed; `fetchWiseBalances` planted → 1 failed; restored byte-identical sha256 `4d49eb73…`).
+
 PLAIN SUMMARY (OWNER-FACING): Pulse is built, tested and live on the internet.
 All eight build phases are DONE. The code lives at github.com/Mercenta-Partners/pulse
 and the app runs at https://pulse-mercenta.fly.dev (London). To put it on
@@ -69,4 +71,4 @@ points the name at the server): an "A" record pointing pulse → 213.188.198.199
 1. Save the generated super-admin password from /tmp/pulse-admin-credentials.txt.
 2. Rotate the Namecheap API key and the pulse FTP password (shared in chat).
 3. Optionally attach a Fly Postgres and set DATABASE_URL for persistence.
-4. Paste real Stripe/PayPal/SP-API keys in the /admin Setup Wizard when ready.
+4. Stripe is live. PayPal keys supplied 2026-12-22 are **sandbox** (simulated checkout only) — replace with live keys when the owner has them. Wise and Payoneer need no setup (they are backend rails behind Stripe and PayPal). SP-API keys are in `.env.local` / Fly.
