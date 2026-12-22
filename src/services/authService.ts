@@ -1,4 +1,6 @@
-export type UserPlan = 'all-access' | 'partner-free';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+export type UserPlan = 'all-access' | 'partner-free' | 'free';
 export type BillingCycle = 'monthly' | 'annual';
 export type PaymentMethod = 'stripe' | 'paypal' | 'partner' | 'google';
 
@@ -17,6 +19,60 @@ export interface AuthUser {
 }
 
 const AUTH_STORAGE_KEY = 'pulse_auth_session_v1';
+
+let clientPromise: Promise<SupabaseClient> | undefined;
+function authClient() {
+  return clientPromise ??= (async () => {
+    const response = await fetch('/api/auth/config');
+    if (!response.ok) throw new Error('Verified sign-in is unavailable.');
+    const { url, key } = await response.json();
+    return createClient(url, key);
+  })().catch(error => { clientPromise = undefined; throw error; });
+}
+
+export async function verifiedSeller(email: string, password: string, name?: string, alertOptIn = false): Promise<AuthUser | null> {
+  const client = await authClient();
+  if (name !== undefined) {
+    const { error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } });
+    if (error) throw new Error('Could not create your account.');
+    return null;
+  }
+  const { data, error } = await client.auth.signInWithPassword({ email, password });
+  if (error || !data.session) throw new Error('Check your password and confirm your email before signing in.');
+  return loadVerifiedSession(alertOptIn);
+}
+
+export async function loadVerifiedSession(alertOptIn = false): Promise<AuthUser | null> {
+  const client = await authClient();
+  const { data: { session } } = await client.auth.getSession();
+  if (!session) return null;
+  const headers = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
+  const response = await fetch('/api/auth/signup', { method: 'POST', headers, body: JSON.stringify({ alertOptIn }) });
+  if (!response.ok) throw new Error('Could not load your verified account.');
+  const { subscriber } = await response.json() as { subscriber: BackendSubscriber };
+  if (subscriber.status === 'suspended') throw new Error('This account is suspended.');
+  return {
+    id: subscriber.id,
+    email: subscriber.email,
+    name: subscriber.full_name || subscriber.email.split('@')[0],
+    plan: subscriber.access_tier === 'brand_partner' ? 'partner-free' : subscriber.access_tier === 'all_access' ? 'all-access' : 'free',
+    alertOptIn: subscriber.email_alerts_opt_in,
+    signedInAt: session.user.last_sign_in_at ?? session.user.created_at,
+  };
+}
+
+export async function verifiedGoogleSignIn() {
+  const client = await authClient();
+  const { error } = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } });
+  if (error) throw new Error('Google sign-in is unavailable.');
+}
+
+async function verifiedRequestHeaders() {
+  const client = await authClient();
+  const { data: { session } } = await client.auth.getSession();
+  if (!session) throw new Error('Sign in before managing billing.');
+  return { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` };
+}
 
 function persistSession(user: AuthUser | null): void {
   try {
@@ -120,6 +176,7 @@ export function signInMercentaPartner(): AuthUser {
 
 export function signOut(): void {
   persistSession(null);
+  void clientPromise?.then(client => client.auth.signOut({ scope: 'local' })).catch(() => undefined);
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +192,7 @@ interface BackendSubscriber {
   payment_provider: 'stripe' | 'paypal' | 'none';
   status: string;
   guarantee_expires_at: string | null;
+  email_alerts_opt_in: boolean;
 }
 
 /**
@@ -178,7 +236,7 @@ export async function startBackendCheckout(params: {
   try {
     const res = await fetch('/api/billing/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await verifiedRequestHeaders(),
       body: JSON.stringify(params),
     });
     if (!res.ok) return null;
@@ -196,7 +254,7 @@ export async function openManageBilling(email: string): Promise<string | null> {
   try {
     const res = await fetch('/api/billing/portal', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await verifiedRequestHeaders(),
       body: JSON.stringify({ email }),
     });
     if (!res.ok) return null;

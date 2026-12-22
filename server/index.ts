@@ -4,6 +4,7 @@
  * /api/webhooks/*, and /api/admin/* (JWT-gated).
  */
 import express from 'express';
+import { createClient } from '@supabase/supabase-js';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -57,8 +58,14 @@ function newId(prefix: string): string {
 // Health + marketplaces
 // ---------------------------------------------------------------------------
 
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', storage: getStorage().kind, marketplaces: SUPPORTED_MARKETPLACES.length });
+app.get('/api/health', async (_req, res) => {
+  const storage = getStorage();
+  try {
+    await storage.checkHealth();
+    res.json({ status: 'ok', storage: storage.kind, marketplaces: SUPPORTED_MARKETPLACES.length });
+  } catch {
+    res.status(503).json({ status: 'unavailable', storage: storage.kind });
+  }
 });
 
 app.get('/api/marketplaces', (_req, res) => {
@@ -151,26 +158,83 @@ app.post('/api/sp-api/listing-quality', (req, res) => {
 // Auth routes: 2-step onboarding, partner free access
 // ---------------------------------------------------------------------------
 
-app.post('/api/auth/signup', async (req, res) => {
+const requireVerifiedEmail: express.RequestHandler = async (req, res, next) => {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const authorization = req.get('Authorization');
+  if (!url || !key) {
+    res.status(503).json({ error: 'Verified sign-in is unavailable.' });
+    return;
+  }
+  if (!authorization?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Sign in with a verified email first.' });
+    return;
+  }
   try {
-    const { email, fullName, authProvider, currency, marketplace, locale, alertOptIn } = req.body ?? {};
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: { user }, error } = await client.auth.getUser(authorization.slice(7));
+    if (error || !user) {
+      res.status(error?.status === 401 || error?.status === 403 ? 401 : 503).json({ error: 'Could not verify sign-in.' });
+      return;
+    }
+    if (!user.id || typeof user.email !== 'string' || !user.email_confirmed_at) {
+      res.status(401).json({ error: 'Confirm your email before continuing.' });
+      return;
+    }
+    res.locals.verifiedEmail = user.email.trim().toLowerCase();
+    res.locals.verifiedUserId = user.id;
+    next();
+  } catch {
+    res.status(503).json({ error: 'Could not verify sign-in.' });
+  }
+};
+
+function isBrowserSupabaseKey(key: string | undefined): key is string {
+  if (!key) return false;
+  if (key.startsWith('sb_publishable_')) return true;
+  try {
+    const parts = key.split('.');
+    return parts.length === 3 && JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).role === 'anon';
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/auth/config', (_req, res) => {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !isBrowserSupabaseKey(key)) {
+    res.status(503).json({ error: 'Verified sign-in is unavailable.' });
+    return;
+  }
+  res.json({ url, key });
+});
+
+app.post('/api/auth/signup', requireVerifiedEmail, async (req, res) => {
+  try {
+    const { fullName, currency, marketplace, locale, alertOptIn } = req.body ?? {};
+    const email = res.locals.verifiedEmail as string;
     if (typeof email !== 'string' || !email.includes('@')) {
       res.status(400).json({ error: 'Provide a valid email address.' });
       return;
     }
     const storage = getStorage();
-    const existing = await storage.getSubscriberByEmail(email);
+    const userId = res.locals.verifiedUserId as string;
+    const existing = await storage.getSubscriberById(userId);
     if (existing) {
       res.json({ subscriber: existing, existing: true });
       return;
     }
-    const isPartner = authProvider === 'mercenta_partner';
+    if (await storage.getSubscriberByEmail(email)) {
+      res.status(409).json({ error: 'This account needs to be linked before continuing.' });
+      return;
+    }
     const subscriber: Subscriber = {
-      id: newId('sub'),
+      id: userId,
       email: email.trim().toLowerCase(),
       full_name: typeof fullName === 'string' ? fullName : null,
-      auth_provider: isPartner ? 'mercenta_partner' : authProvider === 'google' ? 'google' : 'email',
-      access_tier: isPartner ? 'brand_partner' : 'open_source_free',
+      auth_provider: 'email',
+      access_tier: 'open_source_free',
       billing_cycle: 'monthly',
       payment_provider: 'none',
       provider_customer_id: null,
@@ -191,14 +255,14 @@ app.post('/api/auth/signup', async (req, res) => {
   }
 });
 
-app.post('/api/auth/signin', async (req, res) => {
+app.post('/api/auth/signin', requireVerifiedEmail, async (_req, res) => {
   try {
-    const { email } = req.body ?? {};
+    const email = res.locals.verifiedEmail as string;
     if (typeof email !== 'string' || !email.includes('@')) {
       res.status(400).json({ error: 'Provide a valid email address.' });
       return;
     }
-    const subscriber = await getStorage().getSubscriberByEmail(email);
+    const subscriber = await getStorage().getSubscriberById(res.locals.verifiedUserId);
     if (!subscriber) {
       res.status(404).json({ error: 'No account found. Complete the 2-step Sign Up first.' });
       return;
@@ -217,16 +281,17 @@ app.post('/api/auth/signin', async (req, res) => {
 // Billing routes: Stripe Checkout, PayPal, Customer Portal, 7-day guarantee
 // ---------------------------------------------------------------------------
 
-app.post('/api/billing/checkout', async (req, res) => {
+app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
   try {
-    const { email, billingCycle, currency, provider } = req.body ?? {};
+    const { billingCycle, currency, provider } = req.body ?? {};
+    const email = res.locals.verifiedEmail as string;
     if (typeof email !== 'string' || !email.includes('@')) {
       res.status(400).json({ error: 'Provide a valid email address.' });
       return;
     }
     const cycle = billingCycle === 'annual' ? 'annual' : 'monthly';
     const storage = getStorage();
-    const subscriber = await storage.getSubscriberByEmail(email);
+    const subscriber = await storage.getSubscriberById(res.locals.verifiedUserId);
     if (!subscriber) {
       res.status(404).json({ error: 'Complete Step 1 (account creation) first.' });
       return;
@@ -295,10 +360,9 @@ app.post('/api/billing/checkout', async (req, res) => {
   }
 });
 
-app.post('/api/billing/portal', async (req, res) => {
+app.post('/api/billing/portal', requireVerifiedEmail, async (_req, res) => {
   try {
-    const { email } = req.body ?? {};
-    const subscriber = typeof email === 'string' ? await getStorage().getSubscriberByEmail(email) : null;
+    const subscriber = await getStorage().getSubscriberById(res.locals.verifiedUserId);
     if (!subscriber) {
       res.status(404).json({ error: 'Subscriber not found.' });
       return;

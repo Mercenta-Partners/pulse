@@ -1,5 +1,7 @@
 CREATE SCHEMA IF NOT EXISTS pulse;
 
+\if :{?pulse_shared_storage}
+\else
 CREATE TABLE IF NOT EXISTS pulse.subscribers (
   id TEXT PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
@@ -19,6 +21,7 @@ CREATE TABLE IF NOT EXISTS pulse.subscribers (
   email_alerts_opt_in BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+\endif
 
 CREATE TABLE IF NOT EXISTS pulse.service_configs (
   id TEXT PRIMARY KEY,

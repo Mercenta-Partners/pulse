@@ -111,6 +111,7 @@ export function decryptValue(payload: string, encryptionKey: string): string {
 
 export interface PulseStorage {
   readonly kind: 'postgres' | 'memory';
+  checkHealth(): Promise<void>;
   getSubscriberById(id: string): Promise<Subscriber | null>;
   getSubscriberByEmail(email: string): Promise<Subscriber | null>;
   listSubscribers(): Promise<Subscriber[]>;
@@ -130,6 +131,7 @@ export interface PulseStorage {
 
 class MemoryStorage implements PulseStorage {
   readonly kind = 'memory' as const;
+  async checkHealth(): Promise<void> {}
   private subscribers = new Map<string, Subscriber>();
   private serviceConfigs = new Map<string, ServiceConfig>();
   private watchlist = new Map<string, WatchlistItem>();
@@ -204,27 +206,76 @@ class MemoryStorage implements PulseStorage {
 class PostgresStorage implements PulseStorage {
   readonly kind = 'postgres' as const;
   private pool: pg.Pool;
+  private get sharedSubscriptions(): boolean {
+    return process.env.PULSE_SHARED_SUBSCRIPTIONS === '1';
+  }
+
+  private readonly sharedSelect = `SELECT s.user_id::text AS id, u.email,
+    p.full_name, p.auth_provider, s.access_tier, s.billing_cycle, s.payment_provider,
+    s.provider_customer_id, s.provider_subscription_id, s.currency_code, s.uk_vat_enabled,
+    p.preferred_locale, p.preferred_marketplace, s.status, s.guarantee_expires_at,
+    p.email_alerts_opt_in, s.created_at
+    FROM portal.subscriptions s JOIN portal.pulse_account_emails u ON u.id = s.user_id
+    JOIN portal.pulse_preferences p ON p.user_id = s.user_id WHERE s.product = 'pulse'`;
 
   constructor(connectionString: string) {
-    this.pool = new pg.Pool({ connectionString });
+    this.pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 3000, statement_timeout: 3000 });
+  }
+
+  async checkHealth(): Promise<void> {
+    if (!this.sharedSubscriptions) {
+      await this.pool.query('SELECT 1');
+      return;
+    }
+    await this.pool.query(`${this.sharedSelect}
+      AND EXISTS (SELECT 1 FROM pulse.service_configs)
+      AND EXISTS (SELECT 1 FROM pulse.watchlist_items)
+      AND EXISTS (SELECT 1 FROM pulse.distribution_leads)
+      AND EXISTS (SELECT 1 FROM pulse.processed_webhooks)
+      AND EXISTS (SELECT 1 FROM pulse.asin_cache)
+      LIMIT 0`);
   }
 
   async getSubscriberById(id: string): Promise<Subscriber | null> {
-    const r = await this.pool.query('SELECT * FROM pulse.subscribers WHERE id = $1', [id]);
+    const r = await this.pool.query(this.sharedSubscriptions ? `${this.sharedSelect} AND s.user_id::text = $1` : 'SELECT * FROM pulse.subscribers WHERE id = $1', [id]);
     return (r.rows[0] as Subscriber | undefined) ?? null;
   }
   async getSubscriberByEmail(email: string): Promise<Subscriber | null> {
     const r = await this.pool.query(
-      'SELECT * FROM pulse.subscribers WHERE lower(email) = lower($1)',
+      this.sharedSubscriptions ? `${this.sharedSelect} AND lower(u.email) = lower($1)` : 'SELECT * FROM pulse.subscribers WHERE lower(email) = lower($1)',
       [email]
     );
     return (r.rows[0] as Subscriber | undefined) ?? null;
   }
   async listSubscribers(): Promise<Subscriber[]> {
-    const r = await this.pool.query('SELECT * FROM pulse.subscribers ORDER BY created_at DESC');
+    const r = await this.pool.query(this.sharedSubscriptions ? `${this.sharedSelect} ORDER BY s.created_at DESC` : 'SELECT * FROM pulse.subscribers ORDER BY created_at DESC');
     return r.rows as Subscriber[];
   }
   async upsertSubscriber(sub: Subscriber): Promise<void> {
+    if (this.sharedSubscriptions) {
+      await this.pool.query(
+        `WITH subscription AS (
+           INSERT INTO portal.subscriptions (user_id, product, access_tier, billing_cycle, payment_provider,
+             provider_customer_id, provider_subscription_id, currency_code, uk_vat_enabled, status, guarantee_expires_at, created_at)
+           VALUES ($1, 'pulse', $2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           ON CONFLICT (user_id, product) DO UPDATE SET access_tier=EXCLUDED.access_tier,
+             billing_cycle=EXCLUDED.billing_cycle, payment_provider=EXCLUDED.payment_provider,
+             provider_customer_id=EXCLUDED.provider_customer_id, provider_subscription_id=EXCLUDED.provider_subscription_id,
+             currency_code=EXCLUDED.currency_code, uk_vat_enabled=EXCLUDED.uk_vat_enabled,
+             status=EXCLUDED.status, guarantee_expires_at=EXCLUDED.guarantee_expires_at
+           RETURNING user_id
+         ) INSERT INTO portal.pulse_preferences (user_id, full_name, auth_provider, preferred_locale, preferred_marketplace, email_alerts_opt_in)
+         SELECT user_id, $12,$13,$14,$15,$16 FROM subscription
+         ON CONFLICT (user_id) DO UPDATE SET full_name=EXCLUDED.full_name, auth_provider=EXCLUDED.auth_provider,
+           preferred_locale=EXCLUDED.preferred_locale, preferred_marketplace=EXCLUDED.preferred_marketplace,
+           email_alerts_opt_in=EXCLUDED.email_alerts_opt_in`,
+        [sub.id, sub.access_tier, sub.billing_cycle, sub.payment_provider, sub.provider_customer_id,
+          sub.provider_subscription_id, sub.currency_code, sub.uk_vat_enabled, sub.status,
+          sub.guarantee_expires_at, sub.created_at, sub.full_name, sub.auth_provider,
+          sub.preferred_locale, sub.preferred_marketplace, sub.email_alerts_opt_in]
+      );
+      return;
+    }
     await this.pool.query(
       `INSERT INTO pulse.subscribers
          (id, email, full_name, auth_provider, access_tier, billing_cycle, payment_provider,
