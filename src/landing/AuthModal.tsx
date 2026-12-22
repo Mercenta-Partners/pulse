@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { getMarketplaceMeta, type Marketplace } from '../services/apiService.ts';
 import {
-  completeSellerCheckout,
+  startBackendCheckout,
   verifiedSeller,
   verifiedGoogleSignIn,
   type AuthUser,
@@ -120,18 +120,20 @@ export default function AuthModal({
     }
   };
 
-  const handleActivatePlan = (method: 'stripe' | 'paypal') => {
+  const handleActivatePlan = async (method: 'stripe' | 'paypal') => {
     if (!draftAccount) return;
-    const user = completeSellerCheckout({
-      name: draftAccount.name,
-      email: draftAccount.email,
-      billingCycle,
-      paymentMethod: method,
-      localPriceLabel: activePriceLabel,
-      alertOptIn: draftAccount.alertOptIn,
-    });
-    setConfirmedUser(user);
-    setStep('confirmed');
+    setError(null);
+    try {
+      const result = await startBackendCheckout({
+        email: draftAccount.email,
+        billingCycle,
+        provider: method,
+      });
+      if (!result?.url) throw new Error('Checkout is unavailable. No charge was made.');
+      window.location.assign(result.url);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Checkout is unavailable. No charge was made.');
+    }
   };
 
   const handleBackToCredentials = () => {
