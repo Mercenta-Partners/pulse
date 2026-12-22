@@ -49,9 +49,11 @@ points the name at the server): an "A" record pointing pulse → 213.188.198.199
   - A record pulse → 66.241.124.120 (verified live via 1.1.1.1 + authoritative NS)
   - TXT _fly-ownership.pulse → "app-no269r6" (verified live; Fly ownership proof
     required for shared-IP certificates)
-- Certificate for pulse.mercenta.co.uk: ownership verified; Let's Encrypt
-  issuance in progress ("Issuing...") at last check — completes automatically.
-  Optional accelerator if it stalls: add CNAME
+- Certificate for pulse.mercenta.co.uk: **Issued** (Let's Encrypt,
+  rsa-2048 + ecdsa-p384, expires in ~2 months, auto-renews). Verified live on
+  2026-12-22: https://pulse.mercenta.co.uk/api/health returns
+  {"status":"ok","storage":"memory","marketplaces":21}; frontend 200;
+  /api/admin gate 401. Issuance completed via the owner-added CNAME
   _acme-challenge.pulse → pulse.mercenta.co.uk.no269r6.flydns.net.
 - Secrets set on Fly: ENCRYPTION_KEY, ADMIN_JWT_SECRET, SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_PASSWORD (generated — stored at /tmp/pulse-admin-credentials.txt
