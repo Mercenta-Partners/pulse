@@ -22,7 +22,7 @@ SP-API wiring, Stripe/PayPal billing, and a 6-hour watchlist alert worker.
 │  /api/auth/*    onboarding  │     calibrated fallback otherwise)
 │  /api/billing/* checkout    │──► Stripe Checkout / PayPal Subscriptions
 │  /api/webhooks/* idempotent │
-│  /api/admin/*   JWT-gated   │──► Wise balances · Resend email engine
+│  /api/admin/*   JWT-gated   │──► Setup wizard · Resend email engine
 │  alertWorker (every 6h)     │
 └──────────────┬──────────────┘
                │ pulse.* schema (optional)

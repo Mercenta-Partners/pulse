@@ -266,6 +266,43 @@ export function isTestPayPalCredentials(clientId: string): boolean {
 }
 
 /**
+ * PayPal environment of a credential pair: 'sandbox' | 'live' | 'invalid'.
+ *
+ * WHY THIS EXISTS (owner-supplied keys, 2026-12-22 — defect fixed at source).
+ * The old rule decided "test" from the SHAPE of the Client ID (`sb-`, `sandbox`, `test`). A real
+ * PayPal sandbox Client ID does not have to look like that: the owner's sandbox pair answers
+ * HTTP 200 on the sandbox host and HTTP 401 on the live host, while the shape rule called it LIVE
+ * and would have sent it to the live API (which refuses it). The only reliable answer is to ASK
+ * PayPal: a read-only token request to the sandbox host, then to the live host.
+ * The obvious-test fast path stays (an `sb-` id can never be a live id, and it keeps the offline
+ * unit tests off the network).
+ */
+export type PayPalEnvironment = 'sandbox' | 'live' | 'invalid';
+
+async function paypalTokenReachable(base: string, clientId: string, clientSecret: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${base}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function detectPayPalEnvironment(clientId: string, clientSecret: string): Promise<PayPalEnvironment> {
+  if (isTestPayPalCredentials(clientId)) return 'sandbox';
+  if (await paypalTokenReachable('https://api-m.sandbox.paypal.com', clientId, clientSecret)) return 'sandbox';
+  if (await paypalTokenReachable('https://api-m.paypal.com', clientId, clientSecret)) return 'live';
+  return 'invalid';
+}
+
+/**
  * Provisions PayPal recurring subscription plans (monthly + annual) and
  * registers /api/webhooks/paypal. Simulates for sandbox/test credentials.
  */
@@ -274,11 +311,21 @@ export async function provisionPayPal(
   clientSecret: string,
   appUrl: string
 ): Promise<ProvisionResult> {
-  if (isTestPayPalCredentials(clientId)) {
+  const environment = await detectPayPalEnvironment(clientId, clientSecret);
+  if (environment === 'invalid') {
+    return {
+      ok: false,
+      mode: 'live',
+      detail:
+        'PayPal refused these credentials: the sandbox and the live token endpoint both answered 401. Nothing was provisioned.',
+    };
+  }
+  if (environment === 'sandbox') {
     return {
       ok: true,
       mode: 'simulated',
-      detail: 'Simulated: PayPal monthly (£19) + annual (£180) subscription plans provisioned, webhook registered (sandbox credentials).',
+      detail:
+        'Simulated: PayPal monthly (£19) + annual (£180) subscription plans provisioned, webhook registered (sandbox credentials — confirmed by asking PayPal).',
       planIds: { monthly: 'PULSE-MONTHLY-SIM', annual: 'PULSE-ANNUAL-SIM' },
       webhookEndpoint: `${appUrl}/api/webhooks/paypal`,
     };
@@ -357,7 +404,13 @@ export async function createPayPalSubscription(params: {
   userId: string;
   appUrl: string;
 }): Promise<{ ok: boolean; mode: 'live' | 'simulated'; url: string; subscriptionId: string }> {
-  if (isTestPayPalCredentials(params.clientId)) {
+  const environment = await detectPayPalEnvironment(params.clientId, params.clientSecret);
+  if (environment === 'invalid') {
+    throw new Error(
+      'PayPal refused these credentials: the sandbox and the live token endpoint both answered 401.'
+    );
+  }
+  if (environment === 'sandbox') {
     return {
       ok: true,
       mode: 'simulated',
@@ -402,7 +455,15 @@ export async function refundPayPalCapture(
   clientSecret: string,
   captureId: string
 ): Promise<{ ok: boolean; mode: 'live' | 'simulated'; detail: string }> {
-  if (isTestPayPalCredentials(clientId)) {
+  const environment = await detectPayPalEnvironment(clientId, clientSecret);
+  if (environment === 'invalid') {
+    return {
+      ok: false,
+      mode: 'live',
+      detail: 'PayPal refused these credentials: the sandbox and the live token endpoint both answered 401. No refund was sent.',
+    };
+  }
+  if (environment === 'sandbox') {
     return { ok: true, mode: 'simulated', detail: `Simulated PayPal refund for capture ${captureId}.` };
   }
   const tokenRes = await fetch('https://api-m.paypal.com/v1/oauth2/token', {
@@ -434,51 +495,8 @@ export async function refundPayPalCapture(
 }
 
 // ---------------------------------------------------------------------------
-// Wise (read-only treasury balances) + Payoneer reference
+// Wise and Payoneer were REMOVED here (owner decision, 2026-12-22).
+// Wise and Payoneer are backend settlement rails behind Stripe and PayPal:
+// Mercenta does not set them up, and this app does not call them.
+// Absence guard: tests/paypal-environment.test.ts proves no /api/admin/setup/wise route exists.
 // ---------------------------------------------------------------------------
-
-export interface WiseBalances {
-  mode: 'live' | 'simulated';
-  gbp: number;
-  usd: number;
-  eur: number;
-  syncedAt: string;
-}
-
-export async function fetchWiseBalances(apiToken: string): Promise<WiseBalances> {
-  const isTest = apiToken === 'test' || apiToken.startsWith('test-');
-  if (!isTest) {
-    try {
-      const profilesRes = await fetch('https://api.wise.com/v2/profiles', {
-        headers: { Authorization: `Bearer ${apiToken}` },
-      });
-      if (profilesRes.ok) {
-        const profiles = (await profilesRes.json()) as Array<{ id: number; type: string }>;
-        const business = profiles.find((p) => p.type === 'BUSINESS') ?? profiles[0];
-        if (business) {
-          const balancesRes = await fetch(
-            `https://api.wise.com/v4/profiles/${business.id}/balances?types=STANDARD`,
-            { headers: { Authorization: `Bearer ${apiToken}` } }
-          );
-          if (balancesRes.ok) {
-            const balances = (await balancesRes.json()) as Array<{
-              currency: string;
-              amount: { value: number };
-            }>;
-            const find = (c: string) => balances.find((b) => b.currency === c)?.amount.value ?? 0;
-            return {
-              mode: 'live',
-              gbp: find('GBP'),
-              usd: find('USD'),
-              eur: find('EUR'),
-              syncedAt: new Date().toISOString(),
-            };
-          }
-        }
-      }
-    } catch {
-      // Fall through to simulated balances
-    }
-  }
-  return { mode: 'simulated', gbp: 48210.4, usd: 12960.22, eur: 9312.75, syncedAt: new Date().toISOString() };
-}

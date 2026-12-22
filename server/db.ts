@@ -12,7 +12,7 @@ export type AccessTier = 'all_access' | 'brand_partner' | 'open_source_free';
 export type BillingCycle = 'monthly' | 'annual';
 export type PaymentProvider = 'stripe' | 'paypal' | 'none';
 export type SubscriberStatus = 'pending' | 'active' | 'guarantee_window' | 'past_due' | 'suspended' | 'refunded';
-export type ServiceProvider = 'sp_api' | 'stripe' | 'paypal' | 'wise' | 'payoneer' | 'email_engine';
+export type ServiceProvider = 'sp_api' | 'stripe' | 'paypal' | 'email_engine';
 export type LeadStatus = 'new_lead' | 'promoted_to_partner_onboarding';
 
 export interface Subscriber {

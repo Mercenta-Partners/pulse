@@ -264,7 +264,7 @@ describe('admin gating (/api/admin/*)', () => {
 });
 
 describe('admin setup wizard + refund + leads', () => {
-  it('runs all 5 setup steps (simulated with test keys)', async () => {
+  it('runs all 4 setup steps (simulated with test keys)', async () => {
     const token = await adminToken();
     const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
 
@@ -286,12 +286,12 @@ describe('admin setup wizard + refund + leads', () => {
     });
     expect(((await paypal.json()) as { ok: boolean }).ok).toBe(true);
 
+    // ABSENCE GUARD (owner decision, 2026-12-22): Wise and Payoneer are backend settlement rails
+    // behind Stripe and PayPal — the wizard no longer asks for them and the old step's route is gone.
     const wise = await api('/api/admin/setup/wise', {
       method: 'POST', headers: auth, body: JSON.stringify({ apiToken: 'test', payoneerReference: 'PN-REF-1' }),
     });
-    const wiseJson = (await wise.json()) as { ok: boolean; gbp: number };
-    expect(wiseJson.ok).toBe(true);
-    expect(wiseJson.gbp).toBeGreaterThan(0);
+    expect(wise.status).toBe(404);
 
     const email = await api('/api/admin/setup/email', {
       method: 'POST', headers: auth, body: JSON.stringify({ apiKey: 'test-email-key' }),

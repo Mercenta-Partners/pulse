@@ -166,7 +166,6 @@ export default function PulseAdminDashboard({
       state.setup.spApi.status,
       state.setup.stripe.status,
       state.setup.paypal.status,
-      state.setup.wise.status,
       state.setup.email.status,
     ].filter((s) => s === 'connected').length;
 
@@ -321,26 +320,6 @@ export default function PulseAdminDashboard({
     } catch (error) {
       pushToast(error instanceof Error ? error.message : 'PayPal setup failed.', 'error');
     }
-  };
-
-  const handleConnectWise = () => {
-    if (!state.setup.wise.apiToken.trim()) {
-      pushToast('Paste a read-only Wise Business API Token first.', 'error');
-      return;
-    }
-    setState((prev) => ({
-      ...prev,
-      setup: {
-        ...prev.setup,
-        wise: {
-          ...prev.setup.wise,
-          status: 'connected',
-          balancesLoaded: true,
-          lastSyncedAt: nowTimestamp(),
-        },
-      },
-    }));
-    pushToast('Wise Business read-only payout balances synced (preview).', 'success');
   };
 
   const handleToggleEmailEngine = (checked: boolean) => {
@@ -915,104 +894,8 @@ export default function PulseAdminDashboard({
             ),
           },
           {
-            id: 'step-wise',
-            label: '4. Wise & Payoneer',
-            content: (
-              <SpaceBetween size="m">
-                <StatusIndicator type={state.setup.wise.status === 'connected' ? 'success' : 'pending'}>
-                  {state.setup.wise.status === 'connected'
-                    ? `Balances Synced (${state.setup.wise.lastSyncedAt})`
-                    : 'Connect read-only Wise API token to sync balances'}
-                </StatusIndicator>
-
-                <ColumnLayout columns={2}>
-                  <FormField
-                    label="Wise Business API Token (Read-Only)"
-                    description="Displays live treasury & payout balances without write permissions."
-                  >
-                    <Input
-                      type="password"
-                      value={state.setup.wise.apiToken}
-                      placeholder="Paste read-only Wise API token"
-                      onChange={({ detail }) =>
-                        setState((prev) => ({
-                          ...prev,
-                          setup: {
-                            ...prev.setup,
-                            wise: { ...prev.setup.wise, apiToken: detail.value },
-                          },
-                        }))
-                      }
-                    />
-                  </FormField>
-                  <FormField label="Payoneer Payout Reference">
-                    <Input
-                      value={state.setup.wise.payoneerReference}
-                      onChange={({ detail }) =>
-                        setState((prev) => ({
-                          ...prev,
-                          setup: {
-                            ...prev.setup,
-                            wise: { ...prev.setup.wise, payoneerReference: detail.value },
-                          },
-                        }))
-                      }
-                    />
-                  </FormField>
-                </ColumnLayout>
-
-                <div>
-                  <Button variant="primary" onClick={handleConnectWise}>
-                    Sync Live Payout Balances
-                  </Button>
-                </div>
-
-                {state.setup.wise.balancesLoaded && (
-                  <ColumnLayout columns={3} variant="text-grid">
-                    <div>
-                      <Box variant="awsui-key-label">GBP Treasury Balance</Box>
-                      <Box variant="h2">
-                        <span className="pulse-tabular">
-                          £{state.setup.wise.gbpBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </span>
-                      </Box>
-                    </div>
-                    <div>
-                      <Box variant="awsui-key-label">USD Receiving Balance</Box>
-                      <Box variant="h2">
-                        <span className="pulse-tabular">
-                          ${state.setup.wise.usdBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </span>
-                      </Box>
-                    </div>
-                    <div>
-                      <Box variant="awsui-key-label">EUR Receiving Balance</Box>
-                      <Box variant="h2">
-                        <span className="pulse-tabular">
-                          €{state.setup.wise.eurBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                        </span>
-                      </Box>
-                    </div>
-                  </ColumnLayout>
-                )}
-
-                <Container header={<Header variant="h3">Receiving Bank &amp; Payoneer Payout Checklist</Header>}>
-                  <KeyValuePairs
-                    columns={2}
-                    items={[
-                      { label: 'Wise GBP Sort Code / Account', value: '23-14-70 · •••• 4821 (Ready)' },
-                      { label: 'Wise USD Routing / Account', value: '026073150 · •••• 9104 (Ready)' },
-                      { label: 'Wise EUR IBAN', value: 'BE68 •••• •••• 4129 (Ready)' },
-                      { label: 'Payoneer Payout Reference', value: state.setup.wise.payoneerReference || 'Not set' },
-                    ]}
-                  />
-                </Container>
-              </SpaceBetween>
-            ),
-          },
-          {
             id: 'step-email',
-            label: '5. Email Engine',
+            label: '4. Email Engine',
             content: (
               <SpaceBetween size="m">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
