@@ -21,7 +21,7 @@ import {
   type Marketplace,
   type Product,
 } from '../services/apiService.ts';
-import type { AuthUser } from '../services/authService.ts';
+import { openManageBilling, startBackendCheckout, type AuthUser } from '../services/authService.ts';
 import {
   getCloudscapeMessages,
   getLanguageMeta,
@@ -100,7 +100,12 @@ export default function PulseWorkspace({
   );
 
   const isPartner = currentUser?.plan === 'partner-free';
-  const planBadgeLabel = isPartner ? strings.wsPartnerActive : strings.wsAllAccessActive;
+  const isPaid = currentUser?.plan === 'all-access';
+  const planBadgeLabel = isPartner
+    ? strings.wsPartnerActive
+    : isPaid
+      ? strings.wsAllAccessActive
+      : 'Free';
 
   const navItems: SideNavigationProps.Item[] = useMemo(
     () => [
@@ -612,7 +617,7 @@ export default function PulseWorkspace({
                 type: 'menu-dropdown',
                 text: isPartner ? 'Partner · Free' : 'All-Access',
                 iconName: 'user-profile',
-                ariaLabel: 'Account and plan details',
+                ariaLabel: currentUser && !isPartner ? 'Account and billing details' : 'Account and plan details',
                 items: [
                   {
                     id: 'plan',
@@ -629,6 +634,15 @@ export default function PulseWorkspace({
                     text: 'Coverage: 21 Global Marketplaces',
                     disabled: true,
                   },
+                  ...(currentUser && !isPartner && !isPaid
+                    ? [
+                        { id: 'upgrade-stripe', text: 'Upgrade with Stripe' },
+                        { id: 'upgrade-paypal', text: 'Upgrade with PayPal' },
+                      ]
+                    : []),
+                  ...(currentUser && isPaid
+                    ? [{ id: 'manage-billing', text: 'Manage billing' }]
+                    : []),
                   {
                     id: 'landing',
                     text: strings.wsBackToLanding,
@@ -642,9 +656,24 @@ export default function PulseWorkspace({
                       ]
                     : []),
                 ],
-                onItemClick: ({ detail }) => {
+                onItemClick: async ({ detail }) => {
                   if (detail.id === 'landing') onBackToLanding();
                   if (detail.id === 'signout') onSignOut();
+                  if (!currentUser || isPartner) return;
+                  if (detail.id === 'manage-billing') {
+                    const url = await openManageBilling(currentUser.email);
+                    if (url) window.location.assign(url);
+                    else pushNotification('Billing portal is unavailable. Try again later.', 'error');
+                  }
+                  if (detail.id === 'upgrade-stripe' || detail.id === 'upgrade-paypal') {
+                    const result = await startBackendCheckout({
+                      email: currentUser.email,
+                      billingCycle: 'monthly',
+                      provider: detail.id === 'upgrade-stripe' ? 'stripe' : 'paypal',
+                    });
+                    if (result?.url) window.location.assign(result.url);
+                    else pushNotification('Checkout is unavailable. No charge was made.', 'error');
+                  }
                 },
               },
             ]}
