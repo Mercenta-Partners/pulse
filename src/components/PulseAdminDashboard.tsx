@@ -253,45 +253,74 @@ export default function PulseAdminDashboard({
     pushToast('Amazon SP-API credentials verified & activated (preview).', 'success');
   };
 
-  const handleProvisionStripe = () => {
-    if (!state.setup.stripe.secretKey.trim()) {
-      pushToast('Paste a Stripe Secret Key (preview test key) first.', 'error');
+  const handleProvisionStripe = async () => {
+    const secretKey = state.setup.stripe.secretKey.trim();
+    if (!secretKey) {
+      pushToast('Paste a Stripe Secret Key first.', 'error');
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      setup: {
-        ...prev.setup,
-        stripe: {
-          ...prev.setup.stripe,
-          status: 'connected',
-          pricesCreated: true,
-          webhooksConfigured: true,
-          lastVerifiedAt: nowTimestamp(),
+    try {
+      const response = await fetch('/api/admin/setup/stripe', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secretKey }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error ?? result.detail ?? 'Stripe setup failed.');
+      setState((prev) => ({
+        ...prev,
+        setup: {
+          ...prev.setup,
+          stripe: {
+            ...prev.setup.stripe,
+            secretKey: '',
+            status: 'connected',
+            pricesCreated: Boolean(result.priceIds),
+            webhooksConfigured: Boolean(result.webhookEndpoint),
+            lastVerifiedAt: nowTimestamp(),
+          },
         },
-      },
-    }));
-    pushToast('Created £19/mo & £15/mo Annual global Stripe prices and webhooks (preview).', 'success');
+      }));
+      pushToast(result.mode === 'simulated' ? `Stripe saved. Test keys use simulated mode only. ${result.detail}` : result.detail, 'success');
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Stripe setup failed.', 'error');
+    }
   };
 
-  const handleProvisionPayPal = () => {
-    if (!state.setup.paypal.clientId.trim() || !state.setup.paypal.clientSecret.trim()) {
+  const handleProvisionPayPal = async () => {
+    const clientId = state.setup.paypal.clientId.trim();
+    const clientSecret = state.setup.paypal.clientSecret.trim();
+    if (!clientId || !clientSecret) {
       pushToast('Paste both PayPal Client ID and Client Secret first.', 'error');
       return;
     }
-    setState((prev) => ({
-      ...prev,
-      setup: {
-        ...prev.setup,
-        paypal: {
-          ...prev.setup.paypal,
-          status: 'connected',
-          plansProvisioned: true,
-          lastVerifiedAt: nowTimestamp(),
+    try {
+      const response = await fetch('/api/admin/setup/paypal', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId, clientSecret }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error ?? result.detail ?? 'PayPal setup failed.');
+      setState((prev) => ({
+        ...prev,
+        setup: {
+          ...prev.setup,
+          paypal: {
+            ...prev.setup.paypal,
+            clientSecret: '',
+            status: 'connected',
+            plansProvisioned: Boolean(result.planIds || result.mode === 'simulated'),
+            lastVerifiedAt: nowTimestamp(),
+          },
         },
-      },
-    }));
-    pushToast('PayPal global subscription plans provisioned (preview).', 'success');
+      }));
+      pushToast(result.mode === 'simulated' ? `PayPal saved. Sandbox keys use simulated mode only. ${result.detail}` : result.detail, 'success');
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'PayPal setup failed.', 'error');
+    }
   };
 
   const handleConnectWise = () => {

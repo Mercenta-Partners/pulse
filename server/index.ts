@@ -35,8 +35,11 @@ import {
   refundPayPalCapture,
   createStripeCheckout,
   createStripePortalSession,
+  createPayPalSubscription,
   getStripeSecretKey,
   getPayPalCredentials,
+  isTestStripeKey,
+  isTestPayPalCredentials,
   fetchWiseBalances,
 } from './billing.ts';
 import { renderAlertEmail, sendAlertEmail, type EmailLocale } from './emailEngine.ts';
@@ -300,27 +303,53 @@ app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
 
     if (provider === 'paypal') {
       const creds = await getPayPalCredentials();
+      const simulated = !creds || isTestPayPalCredentials(creds.clientId);
+      if (simulated) {
+        await storage.upsertSubscriber({
+          ...subscriber,
+          access_tier: 'all_access',
+          billing_cycle: cycle,
+          payment_provider: 'paypal',
+          provider_subscription_id: 'pp-sim-subscription',
+          status: 'guarantee_window',
+          guarantee_expires_at: guaranteeExpiry,
+        });
+        res.json({
+          ok: true,
+          provider: 'paypal',
+          mode: 'simulated',
+          url: `${appUrl()}/app?checkout=paypal&cycle=${cycle}&subscription=simulated`,
+          guaranteeExpiresAt: guaranteeExpiry,
+        });
+        return;
+      }
+      if (!creds.planIds) {
+        res.status(503).json({ error: 'PayPal plans are not provisioned yet.' });
+        return;
+      }
+      const subscription = await createPayPalSubscription({
+        clientId: creds.clientId,
+        clientSecret: creds.clientSecret,
+        planId: creds.planIds[cycle],
+        email,
+        userId: res.locals.verifiedUserId as string,
+        appUrl: appUrl(),
+      });
       await storage.upsertSubscriber({
         ...subscriber,
-        access_tier: 'all_access',
         billing_cycle: cycle,
         payment_provider: 'paypal',
-        provider_subscription_id: creds ? newId('pp-sub') : 'pp-sim-subscription',
-        status: 'guarantee_window',
-        guarantee_expires_at: guaranteeExpiry,
+        provider_subscription_id: subscription.subscriptionId,
+        status: 'pending',
+        guarantee_expires_at: null,
       });
-      res.json({
-        ok: true,
-        provider: 'paypal',
-        mode: creds ? 'live' : 'simulated',
-        url: `${appUrl()}/app?checkout=paypal&cycle=${cycle}`,
-        guaranteeExpiresAt: guaranteeExpiry,
-      });
+      res.json({ provider: 'paypal', ...subscription });
       return;
     }
 
     const secretKey = await getStripeSecretKey();
-    if (!secretKey) {
+    const simulated = !secretKey || isTestStripeKey(secretKey);
+    if (simulated) {
       await storage.upsertSubscriber({
         ...subscriber,
         access_tier: 'all_access',
@@ -340,7 +369,7 @@ app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
       return;
     }
     const checkout = await createStripeCheckout({
-      secretKey,
+      secretKey: secretKey as string,
       email,
       currency: typeof currency === 'string' ? currency : subscriber.currency_code,
       billingCycle: cycle,
@@ -348,13 +377,12 @@ app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
     });
     await storage.upsertSubscriber({
       ...subscriber,
-      access_tier: 'all_access',
       billing_cycle: cycle,
       payment_provider: 'stripe',
-      status: 'guarantee_window',
-      guarantee_expires_at: guaranteeExpiry,
+      status: 'pending',
+      guarantee_expires_at: null,
     });
-    res.json({ ...checkout, provider: 'stripe', guaranteeExpiresAt: guaranteeExpiry });
+    res.json({ ...checkout, provider: 'stripe' });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Checkout failed' });
   }
@@ -368,6 +396,11 @@ app.post('/api/billing/portal', requireVerifiedEmail, async (_req, res) => {
       return;
     }
     if (subscriber.payment_provider === 'paypal') {
+      const creds = await getPayPalCredentials();
+      if (!creds || isTestPayPalCredentials(creds.clientId) || subscriber.provider_subscription_id === 'pp-sim-subscription') {
+        res.json({ ok: true, mode: 'simulated', url: `${appUrl()}/app?portal=simulated` });
+        return;
+      }
       res.json({ ok: true, mode: 'live', url: 'https://www.paypal.com/myaccount/autopay/' });
       return;
     }
@@ -681,7 +714,12 @@ app.post('/api/admin/setup/paypal', async (req, res) => {
     const result = await provisionPayPal(clientId.trim(), clientSecret.trim(), appUrl());
     await saveEncryptedConfig(
       'paypal',
-      { clientId: clientId.trim(), clientSecret: clientSecret.trim() },
+      {
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim(),
+        monthlyPlanId: result.planIds?.monthly ?? '',
+        annualPlanId: result.planIds?.annual ?? '',
+      },
       result.ok ? 'connected' : 'failed'
     );
     res.json(result);
