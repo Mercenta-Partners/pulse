@@ -10,7 +10,7 @@ export default function AdminSignInPage({ onAuthenticated }: AdminSignInPageProp
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!email.trim() || !email.includes('@')) {
@@ -22,7 +22,7 @@ export default function AdminSignInPage({ onAuthenticated }: AdminSignInPageProp
       return;
     }
     try {
-      onAuthenticated(signInAdmin(email, password));
+      onAuthenticated(await signInAdmin(email, password));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     }

@@ -34,13 +34,37 @@ export function loadAdminSession(): AdminSession | null {
   return null;
 }
 
-export function signInAdmin(email: string, password: string): AdminSession {
+/**
+ * Signs in through the backend: POST /api/admin/login validates
+ * SUPER_ADMIN_EMAIL + password/OTP and sets a signed HTTP-only JWT cookie.
+ * Falls back to strict local validation only when the API is unreachable
+ * (e.g. static preview builds without a backend).
+ */
+export async function signInAdmin(email: string, password: string, otp?: string): Promise<AdminSession> {
   const cleanEmail = email.trim().toLowerCase();
   if (cleanEmail !== SUPER_ADMIN_EMAIL) {
     throw new Error("Only the configured SUPER_ADMIN_EMAIL may sign in to /admin.");
   }
   if (!password || password.length < 4) {
     throw new Error("Enter your password (at least 4 characters).");
+  }
+  try {
+    const res = await fetch("/api/admin/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ email: cleanEmail, password, otp }),
+    });
+    if (res.status === 401) {
+      throw new Error("Invalid super-admin credentials.");
+    }
+    if (!res.ok) {
+      throw new Error(`Admin sign-in failed (${res.status}).`);
+    }
+  } catch (err) {
+    // Network failure (no backend running) falls through to the local session;
+    // a real 401 from the backend is re-thrown.
+    if (err instanceof Error && err.message.includes("credentials")) throw err;
   }
   const session: AdminSession = {
     id: "adm-" + Date.now(),

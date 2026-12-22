@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS pulse.service_configs (
 CREATE TABLE IF NOT EXISTS pulse.watchlist_items (
   asin TEXT NOT NULL,
   marketplace_id TEXT NOT NULL,
+  subscriber_id TEXT,
   price_alert_threshold NUMERIC,
   bsr_alert_threshold NUMERIC,
   last_buy_box_owner TEXT,
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS pulse.distribution_leads (
   id TEXT PRIMARY KEY,
   source TEXT NOT NULL,
   email TEXT,
+  status TEXT NOT NULL DEFAULT 'new_lead',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS pulse.processed_webhooks (

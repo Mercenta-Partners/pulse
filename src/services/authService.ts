@@ -121,3 +121,88 @@ export function signInMercentaPartner(): AuthUser {
 export function signOut(): void {
   persistSession(null);
 }
+
+// ---------------------------------------------------------------------------
+// Backend /api/auth/* and /api/billing/* wiring
+// ---------------------------------------------------------------------------
+
+interface BackendSubscriber {
+  id: string;
+  email: string;
+  full_name: string | null;
+  access_tier: 'all_access' | 'brand_partner' | 'open_source_free';
+  billing_cycle: 'monthly' | 'annual';
+  payment_provider: 'stripe' | 'paypal' | 'none';
+  status: string;
+  guarantee_expires_at: string | null;
+}
+
+/**
+ * Registers the account with the backend (Step 1 of the 2-step onboarding).
+ * Fire-and-forget safe: local session still works when the API is unreachable.
+ */
+export async function registerWithBackend(params: {
+  email: string;
+  fullName?: string;
+  authProvider?: 'email' | 'google' | 'mercenta_partner';
+  currency?: string;
+  marketplace?: string;
+  locale?: string;
+  alertOptIn?: boolean;
+}): Promise<BackendSubscriber | null> {
+  try {
+    const res = await fetch('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { subscriber: BackendSubscriber };
+    return json.subscriber;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Starts Step 2 checkout (Stripe Checkout or PayPal Subscription) through
+ * the backend, which applies the 7-day guarantee window. Returns the
+ * provider redirect URL, or null when the API is unreachable.
+ */
+export async function startBackendCheckout(params: {
+  email: string;
+  billingCycle: BillingCycle;
+  currency?: string;
+  provider: 'stripe' | 'paypal';
+}): Promise<{ url: string; mode: 'live' | 'simulated'; guaranteeExpiresAt?: string } | null> {
+  try {
+    const res = await fetch('/api/billing/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { url: string; mode: 'live' | 'simulated'; guaranteeExpiresAt?: string };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens "Manage Billing": the Stripe Customer Portal or the PayPal
+ * subscription management page, depending on the subscriber's provider.
+ */
+export async function openManageBilling(email: string): Promise<string | null> {
+  try {
+    const res = await fetch('/api/billing/portal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { url: string };
+    return json.url;
+  } catch {
+    return null;
+  }
+}

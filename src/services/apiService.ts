@@ -1296,3 +1296,59 @@ export function exportWatchlistCsv(products: Product[], marketplace: Marketplace
     ])
   );
 }
+
+// ---------------------------------------------------------------------------
+// Backend /api/sp-api/* wiring (live SP-API lookups with graceful fallback)
+// ---------------------------------------------------------------------------
+
+export interface BackendCatalogItem {
+  asin: string;
+  marketplace: string;
+  marketplaceId: string;
+  title: string;
+  brand: string;
+  category: string;
+  price: number;
+  currency: string;
+  bsr: number;
+  estimatedMonthlySales: number;
+  lqs: number;
+  source: 'sp_api' | 'calibrated_fallback';
+  cached: boolean;
+}
+
+/**
+ * Looks up an ASIN through the backend (/api/sp-api/catalog-item), which
+ * handles the 6-hour shared cache, per-user rate limits, exponential backoff,
+ * and BSR-to-sales regression. Returns null when the backend is unreachable
+ * so callers fall back to the local calibrated sample dataset.
+ */
+export async function fetchBackendCatalogItem(
+  asin: string,
+  marketplace: Marketplace,
+  userId?: string
+): Promise<BackendCatalogItem | null> {
+  try {
+    const params = new URLSearchParams({ asin, marketplace });
+    if (userId) params.set('userId', userId);
+    const res = await fetch(`/api/sp-api/catalog-item?${params.toString()}`);
+    if (!res.ok) return null;
+    return (await res.json()) as BackendCatalogItem;
+  } catch {
+    return null;
+  }
+}
+
+/** Submits a 1P Distribution lead ("Apply for UK 1P Distribution" / Brand Audit export). */
+export async function submitDistributionLead(source: string, email?: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, email }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
