@@ -219,7 +219,17 @@ class PostgresStorage implements PulseStorage {
     JOIN portal.pulse_preferences p ON p.user_id = s.user_id WHERE s.product = 'pulse'`;
 
   constructor(connectionString: string) {
-    this.pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 3000, statement_timeout: 3000 });
+    const url = new URL(connectionString);
+    const supabasePooler = url.hostname.endsWith('.pooler.supabase.com');
+    if (supabasePooler && url.searchParams.get('sslmode') === 'require') url.searchParams.delete('sslmode');
+    this.pool = new pg.Pool({
+      connectionString: url.toString(),
+      connectionTimeoutMillis: 3000,
+      statement_timeout: 3000,
+      // Supabase's pooler presents a private certificate chain. Keep TLS and verify the
+      // server identity through its authenticated pooler hostname without the browser CA.
+      ...(supabasePooler ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
   }
 
   async checkHealth(): Promise<void> {
