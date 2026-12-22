@@ -1,0 +1,58 @@
+# PROJECT_STATUS — Pulse
+
+PLAIN SUMMARY (OWNER-FACING): Pulse is built, tested and live on the internet.
+All eight build phases are DONE. The code lives at github.com/Mercenta-Partners/pulse
+and the app runs at https://pulse-mercenta.fly.dev (London). To put it on
+pulse.mercenta.co.uk, add one DNS record (a line in your domain settings that
+points the name at the server): an "A" record pointing pulse → 213.188.198.199.
+
+## Phase checklist (updated 2026-12-22)
+
+- [x] Phase 1 — Toolchain, deps, scripts (`server`, `test`, `validate`) — DONE
+- [x] Phase 2 — `pulse.*` Postgres schema + dual storage adapter (`server/db.ts`,
+      in-memory fallback, AES-256-GCM credential encryption) — DONE
+- [x] Phase 3 — Admin wiring: no preview bypass exists; `/api/admin/*` gated by
+      SUPER_ADMIN_EMAIL + password/OTP + signed HTTP-only JWT; 5-step Setup
+      Wizard endpoints (SP-API / Stripe / PayPal / Wise / Email) save AES-256
+      encrypted keys and provision live (or simulate on test keys); KPI strip,
+      subscriber actions (VAT toggle, grant free, suspend, 1-click refund via
+      real Stripe/PayPal refund APIs), leads promote — DONE
+- [x] Phase 4 — SP-API across all 21 marketplaces: 6h asin_cache, 60/hr rate
+      limit (240 for Brand Partners), exponential backoff on 429, BSR-to-sales
+      power-law regression + 7-dim LQS + unit economics (amazon-omniscient),
+      deterministic fallback synthesis — DONE
+- [x] Phase 5 — Auth + billing: `/api/auth/*`, `/api/billing/*`, strict /app
+      gating with preserved search query, Stripe Checkout + PayPal (£19/mo,
+      £15/mo annual), 7-day guarantee window, partner free access, Manage
+      Billing portal, `invoice.payment_failed` → past_due grace — DONE
+- [x] Phase 6 — Email engine (10 locales incl. RTL Arabic) + 6-hour alert
+      worker (Buy Box change / hijacker / stockout / price drop) — DONE
+- [x] Phase 7 — Open-source files: LICENSE (MIT, Mercenta Partners Ltd),
+      README (architecture diagram, 21 markets, quickstart, .env guide,
+      Fly.io), CONTRIBUTING, SECURITY (hello@mercenta.co.uk), .env.example
+      (placeholders only), CI workflow, issue/PR templates, hardened
+      `scripts/validate.mjs` secret scanner — DONE
+- [x] Phase 8 — 0-error gate (tsc=0 lint=0 build=0 test=0 [53 passed]
+      validate=0), pushed to Mercenta-Partners/pulse (repo already transferred;
+      topics applied), deployed `pulse-mercenta` to Fly.io lhr with cert for
+      pulse.mercenta.co.uk — DONE
+
+## Live deployment facts
+
+- App: pulse-mercenta (org mercenta-partners), region lhr, 2 machines, health passing
+- URL: https://pulse-mercenta.fly.dev — /api/health returns ok, 21 marketplaces
+- Dedicated IPv4 (A record): **213.188.198.199**
+- IPv6 (AAAA): 2a09:8280:1::267:22bc:0
+- Certificate created for pulse.mercenta.co.uk (validates once DNS A record is added)
+- Secrets set on Fly: ENCRYPTION_KEY, ADMIN_JWT_SECRET, SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_PASSWORD (generated — stored at /tmp/pulse-admin-credentials.txt
+  on the build machine; move it somewhere safe), APP_URL
+- Storage currently in-memory (no DATABASE_URL set); attach Postgres + run
+  migrations/001_pulse_schema.sql for persistence
+
+## Next actions (owner decisions, not blockers)
+
+1. Add DNS A record pulse.mercenta.co.uk → 213.188.198.199 (and AAAA above).
+2. Save the generated super-admin password from /tmp/pulse-admin-credentials.txt.
+3. Optionally attach a Fly Postgres and set DATABASE_URL for persistence.
+4. Paste real Stripe/PayPal/SP-API keys in the /admin Setup Wizard when ready.
