@@ -37,22 +37,34 @@ points the name at the server): an "A" record pointing pulse → 213.188.198.199
       topics applied), deployed `pulse-mercenta` to Fly.io lhr with cert for
       pulse.mercenta.co.uk — DONE
 
-## Live deployment facts
+## Live deployment facts (updated 2026-12-22, zero-cost networking)
 
 - App: pulse-mercenta (org mercenta-partners), region lhr, 2 machines, health passing
 - URL: https://pulse-mercenta.fly.dev — /api/health returns ok, 21 marketplaces
-- Dedicated IPv4 (A record): **213.188.198.199**
-- IPv6 (AAAA): 2a09:8280:1::267:22bc:0
-- Certificate created for pulse.mercenta.co.uk (validates once DNS A record is added)
+- IPs: **shared IPv4 66.241.124.120 (free)** + dedicated IPv6
+  2a09:8280:1::267:22bc:0 (free). The $2/mo dedicated IPv4 213.188.198.199 was
+  **released on 2026-12-22** — address cost is now £0. §REPOINTED: earlier
+  entries naming 213.188.198.199 as the A-record target are historical.
+- DNS (owner-managed in cPanel, nameservers dns1/dns2.namecheaphosting.com):
+  - A record pulse → 66.241.124.120 (verified live via 1.1.1.1 + authoritative NS)
+  - TXT _fly-ownership.pulse → "app-no269r6" (verified live; Fly ownership proof
+    required for shared-IP certificates)
+- Certificate for pulse.mercenta.co.uk: ownership verified; Let's Encrypt
+  issuance in progress ("Issuing...") at last check — completes automatically.
+  Optional accelerator if it stalls: add CNAME
+  _acme-challenge.pulse → pulse.mercenta.co.uk.no269r6.flydns.net.
 - Secrets set on Fly: ENCRYPTION_KEY, ADMIN_JWT_SECRET, SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_PASSWORD (generated — stored at /tmp/pulse-admin-credentials.txt
   on the build machine; move it somewhere safe), APP_URL
 - Storage currently in-memory (no DATABASE_URL set); attach Postgres + run
   migrations/001_pulse_schema.sql for persistence
+- SECURITY: a Namecheap API key and an FTP password for
+  pulse@pulse.mercenta.co.uk were shared in chat during DNS setup — neither is
+  stored in this repo; owner should rotate both in Namecheap/cPanel.
 
 ## Next actions (owner decisions, not blockers)
 
-1. Add DNS A record pulse.mercenta.co.uk → 213.188.198.199 (and AAAA above).
-2. Save the generated super-admin password from /tmp/pulse-admin-credentials.txt.
+1. Save the generated super-admin password from /tmp/pulse-admin-credentials.txt.
+2. Rotate the Namecheap API key and the pulse FTP password (shared in chat).
 3. Optionally attach a Fly Postgres and set DATABASE_URL for persistence.
 4. Paste real Stripe/PayPal/SP-API keys in the /admin Setup Wizard when ready.
