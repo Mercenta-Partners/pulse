@@ -9,7 +9,7 @@ import {
   type AdminSession,
 } from './services/adminAuthService.ts';
 import type { Marketplace } from './services/apiService.ts';
-import { loadAuthSession, signOut, type AuthUser } from './services/authService.ts';
+import { loadVerifiedSession, signOut, type AuthUser } from './services/authService.ts';
 import {
   detectBrowserLocale,
   getLanguageMeta,
@@ -35,12 +35,11 @@ function readRoute(): RoutePath {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => loadAuthSession());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(() => loadAdminSession());
   const [route, setRoute] = useState<RoutePath>(() => {
     const requested = readRoute();
-    const existing = loadAuthSession();
-    if (requested === '/app' && !existing) {
+    if (requested === '/app') {
       window.history.replaceState({}, '', '/');
       return '/';
     }
@@ -51,12 +50,23 @@ export default function App() {
   const [pendingSearchQuery, setPendingSearchQuery] = useState('');
   const [authTrigger, setAuthTrigger] = useState<AuthTrigger | null>(() => {
     const requested = window.location.pathname.startsWith('/app');
-    const existing = loadAuthSession();
-    if (requested && !existing) {
+    if (requested) {
       return { nonce: 1, tab: 'seller', mode: 'signin' };
     }
     return null;
   });
+
+  useEffect(() => {
+    let active = true;
+    if (readRoute() === '/admin' || readRoute() === '/super-admin-preview') return;
+    void loadVerifiedSession().then(user => {
+      if (!active || !user) return;
+      setCurrentUser(user);
+      window.history.replaceState({}, '', '/app');
+      setRoute('/app');
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   // Strict route guard on browser Back/Forward navigation
   useEffect(() => {

@@ -1,12 +1,30 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import type { Server } from 'node:http';
 import { resetRateLimitsForTests } from '../server/spApi.ts';
+import { getStorage, resetStorageForTests } from '../server/db.ts';
+
+const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+vi.mock('pg', () => ({ default: { Pool: class { query = query; } } }));
 
 let baseUrl = '';
 let server: Server;
 
+vi.mock('@supabase/supabase-js', () => ({
+  createClient: () => ({ auth: { getUser: async (token: string) => {
+    const emails: Record<string, string> = { buyer: 'buyer@example.com', 'other-id': 'buyer@example.com', partner: 'partner@brand.co.uk', unknown: 'nobody@example.com', pending: 'pending@example.com' };
+    const email = emails[token];
+    return email
+      ? { data: { user: { id: token, email, email_confirmed_at: token === 'pending' ? null : '2026-01-01' } }, error: null }
+      : { data: { user: null }, error: { status: 401 } };
+  } } }),
+}));
+
+const authHeaders = (token: string) => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` });
+
 beforeAll(async () => {
   delete process.env.DATABASE_URL;
+  vi.stubEnv('SUPABASE_URL', 'https://pulse-test.invalid');
+  vi.stubEnv('SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_test');
   process.env.SUPER_ADMIN_EMAIL = 'admin@mercenta.co.uk';
   process.env.SUPER_ADMIN_PASSWORD = 'correct-horse-battery';
   process.env.ADMIN_JWT_SECRET = 'test-jwt-secret';
@@ -38,6 +56,27 @@ async function adminToken(): Promise<string> {
 }
 
 describe('health + marketplaces', () => {
+  it('only reports PostgreSQL healthy when its query succeeds', async () => {
+    resetStorageForTests();
+    vi.stubEnv('DATABASE_URL', 'postgresql://test.invalid/pulse');
+    try {
+      expect(getStorage().kind).toBe('postgres');
+      query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
+      const healthy = await api('/api/health');
+      expect(healthy.status).toBe(200);
+      expect(await healthy.json()).toMatchObject({ storage: 'postgres', status: 'ok' });
+
+      query.mockRejectedValueOnce(new Error('synthetic private connection details'));
+      const unavailable = await api('/api/health');
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.json()).toEqual({ storage: 'postgres', status: 'unavailable' });
+      expect(query.mock.calls).toEqual([['SELECT 1'], ['SELECT 1']]);
+    } finally {
+      vi.stubEnv('DATABASE_URL', undefined);
+      resetStorageForTests();
+    }
+  });
+
   it('reports healthy with in-memory storage and 21 marketplaces', async () => {
     const res = await api('/api/health');
     const json = (await res.json()) as { status: string; storage: string; marketplaces: number };
@@ -75,17 +114,30 @@ describe('/api/sp-api/catalog-item', () => {
 });
 
 describe('auth + billing flow', () => {
+  it('rejects email alone and an unconfirmed identity', async () => {
+    for (const headers of [{ 'Content-Type': 'application/json' }, authHeaders('pending')]) {
+      const result = await api('/api/auth/signup', { method: 'POST', headers, body: JSON.stringify({ email: 'buyer@example.com' }) });
+      expect(result.status).toBe(401);
+    }
+  });
+
   it('signs up, checks out (simulated), and opens the billing portal', async () => {
     const signup = await api('/api/auth/signup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'buyer@example.com', fullName: 'Buyer One', currency: 'GBP' }),
+      headers: authHeaders('buyer'),
+      body: JSON.stringify({ email: 'someone-else@example.com', fullName: 'Buyer One', currency: 'GBP' }),
     });
     expect(signup.status).toBe(200);
+    expect((await signup.json()).subscriber).toMatchObject({ email: 'buyer@example.com', id: 'buyer' });
+
+    const collision = await api('/api/auth/signup', { method: 'POST', headers: authHeaders('other-id') });
+    expect(collision.status).toBe(409);
+    const otherIdentity = await api('/api/billing/portal', { method: 'POST', headers: authHeaders('other-id') });
+    expect(otherIdentity.status).toBe(404);
 
     const checkout = await api('/api/billing/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders('buyer'),
       body: JSON.stringify({ email: 'buyer@example.com', billingCycle: 'annual', provider: 'stripe' }),
     });
     const checkoutJson = (await checkout.json()) as { mode: string; guaranteeExpiresAt: string };
@@ -95,26 +147,28 @@ describe('auth + billing flow', () => {
 
     const portal = await api('/api/billing/portal', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders('buyer'),
       body: JSON.stringify({ email: 'buyer@example.com' }),
     });
     expect(portal.status).toBe(200);
+    const other = await api('/api/billing/portal', { method: 'POST', headers: authHeaders('unknown'), body: JSON.stringify({ email: 'buyer@example.com' }) });
+    expect(other.status).toBe(404);
   });
 
-  it('grants brand partners free access on signup', async () => {
+  it('does not grant partner access based on a signup claim', async () => {
     const res = await api('/api/auth/signup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders('partner'),
       body: JSON.stringify({ email: 'partner@brand.co.uk', authProvider: 'mercenta_partner' }),
     });
     const json = (await res.json()) as { subscriber: { access_tier: string } };
-    expect(json.subscriber.access_tier).toBe('brand_partner');
+    expect(json.subscriber.access_tier).toBe('open_source_free');
   });
 
   it('rejects sign-in for unknown accounts', async () => {
     const res = await api('/api/auth/signin', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders('unknown'),
       body: JSON.stringify({ email: 'nobody@example.com' }),
     });
     expect(res.status).toBe(404);

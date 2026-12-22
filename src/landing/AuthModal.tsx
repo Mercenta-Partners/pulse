@@ -2,9 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { getMarketplaceMeta, type Marketplace } from '../services/apiService.ts';
 import {
   completeSellerCheckout,
-  signInMercentaPartner,
-  signInSeller,
-  signInWithGoogle,
+  verifiedSeller,
+  verifiedGoogleSignIn,
   type AuthUser,
   type BillingCycle,
 } from '../services/authService.ts';
@@ -83,7 +82,7 @@ export default function AuthModal({
 
   if (!visible) return null;
 
-  const handleStepOneSubmit = (e: FormEvent) => {
+  const handleStepOneSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -100,34 +99,25 @@ export default function AuthModal({
       return;
     }
 
-    if (mode === 'signup') {
-      setDraftAccount({
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        method: 'email',
-        alertOptIn,
-      });
-      setStep('plan');
-      return;
+    try {
+      const user = await verifiedSeller(email.trim(), password, mode === 'signup' ? name.trim() : undefined, alertOptIn);
+      if (user) onAuthenticated(user);
+      else {
+        setMode('signin');
+        setError('Check your inbox to confirm your email, then sign in.');
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Sign-in failed.');
     }
-
-    const user = signInSeller({ email, alertOptIn });
-    onAuthenticated(user);
   };
 
-  const handleGoogleContinue = () => {
+  const handleGoogleContinue = async () => {
     setError(null);
-    if (mode === 'signup') {
-      setDraftAccount({
-        name: 'Alex Morgan',
-        email: 'alex.morgan@brandgrowth.co.uk',
-        method: 'google',
-        alertOptIn,
-      });
-      setStep('plan');
-      return;
+    try {
+      await verifiedGoogleSignIn();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Google sign-in failed.');
     }
-    onAuthenticated(signInWithGoogle(alertOptIn));
   };
 
   const handleActivatePlan = (method: 'stripe' | 'paypal') => {
@@ -769,7 +759,7 @@ export default function AuthModal({
 
                 <button
                   type="button"
-                  onClick={() => onAuthenticated(signInMercentaPartner())}
+                  onClick={() => window.location.assign('https://app.mercenta.co.uk')}
                   style={{
                     padding: '13px 16px',
                     background: '#FF6B00',
@@ -785,7 +775,7 @@ export default function AuthModal({
                 </button>
 
                 <div style={{ fontSize: 11, color: '#A3A3A3', textAlign: 'center' }}>
-                  Unlocks the workspace immediately with the &ldquo;{strings.wsPartnerActive}&rdquo; badge.
+                  Opens the Mercenta Partner Portal to sign in.
                 </div>
               </div>
             )}
