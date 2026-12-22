@@ -86,9 +86,9 @@ export default function BrandMarkFooter({ themeMode, marketplace }: BrandMarkFoo
               <Link external href="https://mercenta.co.uk" variant="secondary">
                 mercenta.co.uk
               </Link>
-              <Link external href="https://mercenta.co.uk/privacy" variant="secondary">
-                Privacy
-              </Link>
+              <Link external href="https://mercenta.co.uk/support" variant="secondary">Help Centre</Link>
+              <Link external href="https://mercenta.co.uk/support/topics/pulse" variant="secondary">Pulse Help</Link>
+              <Link external href="https://mercenta.co.uk/privacy" variant="secondary">Privacy</Link>
               <Link external href="https://mercenta.co.uk/terms" variant="secondary">
                 Terms
               </Link>
