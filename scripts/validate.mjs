@@ -60,6 +60,16 @@ for (const file of trackedFiles) {
   if (/^\.env($|\.(?!example))/.test(file)) fail(`.env file is tracked: ${file}`);
 }
 
+// The local credentials folder must never be tracked (it holds the admin password)
+for (const file of trackedFiles) {
+  if (file.startsWith('ADMIN LOGIN - KEEP PRIVATE/')) {
+    fail(`credentials folder is tracked: ${file}`);
+  }
+}
+if (!gitignore.includes('ADMIN LOGIN - KEEP PRIVATE/')) {
+  fail('.gitignore must block the "ADMIN LOGIN - KEEP PRIVATE/" folder');
+}
+
 if (failed) {
   console.error('validate FAILED');
   process.exit(1);
