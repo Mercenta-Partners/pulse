@@ -38,7 +38,7 @@ import {
   createPayPalSubscription,
   getStripeSecretKey,
   getPayPalCredentials,
-  isTestStripeKey,
+  isSimulatedStripeKey,
   isTestPayPalCredentials,
   fetchWiseBalances,
 } from './billing.ts';
@@ -348,7 +348,7 @@ app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
     }
 
     const secretKey = await getStripeSecretKey();
-    const simulated = !secretKey || isTestStripeKey(secretKey);
+    const simulated = !secretKey || isSimulatedStripeKey(secretKey);
     if (simulated) {
       await storage.upsertSubscriber({
         ...subscriber,
@@ -593,7 +593,7 @@ app.post('/api/admin/subscribers/:id/refund', async (req, res) => {
       res.status(404).json({ error: 'Subscriber not found.' });
       return;
     }
-    let refundResult: { ok: boolean; mode: 'live' | 'simulated'; detail: string };
+    let refundResult: { ok: boolean; mode: 'live' | 'test' | 'simulated'; detail: string };
     if (sub.payment_provider === 'stripe' && sub.provider_subscription_id) {
       const secretKey = (await getStripeSecretKey()) ?? 'test';
       refundResult = await refundStripeSubscription(secretKey, sub.provider_subscription_id);

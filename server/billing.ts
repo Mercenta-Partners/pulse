@@ -68,13 +68,21 @@ export async function getStripeSecretKey(): Promise<string | null> {
   return cfg?.secretKey ?? process.env.STRIPE_SECRET_KEY ?? null;
 }
 
-export function isTestStripeKey(key: string): boolean {
-  return key.startsWith('sk_test_') || key === 'test';
+export type StripeMode = 'live' | 'test' | 'simulated';
+
+/** Dummy values and explicit mock markers never call Stripe. Real sk_test_ keys use Stripe's test API. */
+export function isSimulatedStripeKey(key: string): boolean {
+  const value = key.trim();
+  return value === 'test' || value.length < 30 || /dummy|simulation|fake/i.test(value);
+}
+
+export function stripeModeForKey(key: string): 'live' | 'test' {
+  return key.trim().startsWith('sk_test_') ? 'test' : 'live';
 }
 
 export interface ProvisionResult {
   ok: boolean;
-  mode: 'live' | 'simulated';
+  mode: 'live' | 'test' | 'simulated';
   detail: string;
   priceIds?: Record<string, { monthly: string; annual: string }>;
   planIds?: { monthly: string; annual: string };
@@ -86,7 +94,7 @@ export interface ProvisionResult {
  * currencies and registers /api/webhooks/stripe. Simulates when a test key is used.
  */
 export async function provisionStripe(secretKey: string, appUrl: string): Promise<ProvisionResult> {
-  if (isTestStripeKey(secretKey)) {
+  if (isSimulatedStripeKey(secretKey)) {
     const priceIds: Record<string, { monthly: string; annual: string }> = {};
     for (const currency of AMAZON_CURRENCIES) {
       priceIds[currency] = {
@@ -139,10 +147,11 @@ export async function provisionStripe(secretKey: string, appUrl: string): Promis
     ],
   });
 
+  const mode = stripeModeForKey(secretKey);
   return {
     ok: true,
-    mode: 'live',
-    detail: `Live: created ${AMAZON_CURRENCIES.length * 2} recurring Prices and webhook ${webhook.id}.`,
+    mode,
+    detail: `${mode === 'test' ? 'Stripe test mode' : 'Live'}: created ${AMAZON_CURRENCIES.length * 2} recurring Prices and webhook ${webhook.id}.`,
     priceIds,
     webhookEndpoint: webhook.url,
   };
@@ -152,10 +161,11 @@ export async function provisionStripe(secretKey: string, appUrl: string): Promis
 export async function refundStripeSubscription(
   secretKey: string,
   subscriptionId: string
-): Promise<{ ok: boolean; mode: 'live' | 'simulated'; detail: string }> {
-  if (isTestStripeKey(secretKey)) {
+): Promise<{ ok: boolean; mode: StripeMode; detail: string }> {
+  if (isSimulatedStripeKey(secretKey)) {
     return { ok: true, mode: 'simulated', detail: `Simulated full refund for ${subscriptionId}.` };
   }
+  const mode = stripeModeForKey(secretKey);
   const { default: Stripe } = await import('stripe');
   const stripe = new Stripe(secretKey);
   const subscription = await stripe.subscriptions.retrieve(subscriptionId);
@@ -163,16 +173,16 @@ export async function refundStripeSubscription(
     ? subscription.latest_invoice
     : subscription.latest_invoice?.id;
   if (!latestInvoiceId) {
-    return { ok: false, mode: 'live', detail: 'No invoice found on subscription.' };
+    return { ok: false, mode, detail: 'No invoice found on subscription.' };
   }
   const invoice = await stripe.invoices.retrieve(latestInvoiceId);
   const chargeId = (invoice as unknown as { charge?: string }).charge;
   if (!chargeId) {
-    return { ok: false, mode: 'live', detail: 'No charge found on latest invoice.' };
+    return { ok: false, mode, detail: 'No charge found on latest invoice.' };
   }
   await stripe.refunds.create({ charge: chargeId });
   await stripe.subscriptions.cancel(subscriptionId);
-  return { ok: true, mode: 'live', detail: `Refunded charge ${chargeId} and cancelled ${subscriptionId}.` };
+  return { ok: true, mode, detail: `Refunded charge ${chargeId} and cancelled ${subscriptionId}.` };
 }
 
 /** Creates a Stripe Checkout session (£19/mo or £15/mo annual, local currency). */
@@ -182,8 +192,8 @@ export async function createStripeCheckout(params: {
   currency: string;
   billingCycle: 'monthly' | 'annual';
   appUrl: string;
-}): Promise<{ ok: boolean; mode: 'live' | 'simulated'; url: string }> {
-  if (isTestStripeKey(params.secretKey)) {
+}): Promise<{ ok: boolean; mode: StripeMode; url: string }> {
+  if (isSimulatedStripeKey(params.secretKey)) {
     return {
       ok: true,
       mode: 'simulated',
@@ -211,7 +221,7 @@ export async function createStripeCheckout(params: {
     success_url: `${params.appUrl}/app?checkout=success`,
     cancel_url: `${params.appUrl}/?checkout=cancelled`,
   });
-  return { ok: true, mode: 'live', url: session.url ?? `${params.appUrl}/app` };
+  return { ok: true, mode: stripeModeForKey(params.secretKey), url: session.url ?? `${params.appUrl}/app` };
 }
 
 /** Creates a Stripe Customer Portal session for "Manage Billing". */
@@ -219,8 +229,8 @@ export async function createStripePortalSession(params: {
   secretKey: string;
   customerId: string;
   appUrl: string;
-}): Promise<{ ok: boolean; mode: 'live' | 'simulated'; url: string }> {
-  if (isTestStripeKey(params.secretKey)) {
+}): Promise<{ ok: boolean; mode: StripeMode; url: string }> {
+  if (isSimulatedStripeKey(params.secretKey)) {
     return { ok: true, mode: 'simulated', url: `${params.appUrl}/app?portal=simulated` };
   }
   const { default: Stripe } = await import('stripe');
@@ -229,7 +239,7 @@ export async function createStripePortalSession(params: {
     customer: params.customerId,
     return_url: `${params.appUrl}/app`,
   });
-  return { ok: true, mode: 'live', url: session.url };
+  return { ok: true, mode: stripeModeForKey(params.secretKey), url: session.url };
 }
 
 // ---------------------------------------------------------------------------
