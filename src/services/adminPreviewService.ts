@@ -25,17 +25,6 @@ export interface PayPalSetupState {
   lastVerifiedAt: string | null;
 }
 
-export interface WiseSetupState {
-  status: IntegrationStatus;
-  apiToken: string;
-  balancesLoaded: boolean;
-  gbpBalance: number;
-  usdBalance: number;
-  eurBalance: number;
-  payoneerReference: string;
-  lastSyncedAt: string | null;
-}
-
 export interface EmailEngineSetupState {
   status: IntegrationStatus;
   connected: boolean;
@@ -47,7 +36,6 @@ export interface SetupWizardState {
   spApi: SpApiSetupState;
   stripe: StripeSetupState;
   paypal: PayPalSetupState;
-  wise: WiseSetupState;
   email: EmailEngineSetupState;
 }
 
@@ -125,16 +113,6 @@ export function createInitialAdminPreviewState(): AdminPreviewState {
         clientSecret: '',
         plansProvisioned: false,
         lastVerifiedAt: null,
-      },
-      wise: {
-        status: 'not-configured',
-        apiToken: '',
-        balancesLoaded: false,
-        gbpBalance: 14820.4,
-        usdBalance: 9412.85,
-        eurBalance: 6280.15,
-        payoneerReference: 'PAYO-MER-88412-UK',
-        lastSyncedAt: null,
       },
       email: {
         status: 'not-configured',
@@ -356,7 +334,6 @@ function withoutCredentials(state: AdminPreviewState): AdminPreviewState {
       spApi: { ...state.setup.spApi, lwaClientSecret: '', refreshToken: '' },
       stripe: { ...state.setup.stripe, secretKey: '' },
       paypal: { ...state.setup.paypal, clientSecret: '' },
-      wise: { ...state.setup.wise, apiToken: '' },
     },
   };
 }

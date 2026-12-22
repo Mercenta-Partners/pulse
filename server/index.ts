@@ -39,8 +39,7 @@ import {
   getStripeSecretKey,
   getPayPalCredentials,
   isSimulatedStripeKey,
-  isTestPayPalCredentials,
-  fetchWiseBalances,
+  detectPayPalEnvironment,
 } from './billing.ts';
 import { renderAlertEmail, sendAlertEmail, type EmailLocale } from './emailEngine.ts';
 import { startAlertWorker, runAlertWorkerOnce } from './workers/alertWorker.ts';
@@ -303,7 +302,17 @@ app.post('/api/billing/checkout', requireVerifiedEmail, async (req, res) => {
 
     if (provider === 'paypal') {
       const creds = await getPayPalCredentials();
-      const simulated = !creds || isTestPayPalCredentials(creds.clientId);
+      const paypalEnvironment = creds
+        ? await detectPayPalEnvironment(creds.clientId, creds.clientSecret)
+        : 'invalid';
+      if (creds && paypalEnvironment === 'invalid') {
+        res.status(503).json({
+          error:
+            'PayPal refused the configured credentials (the sandbox and the live token endpoint both answered 401), so checkout was NOT started.',
+        });
+        return;
+      }
+      const simulated = !creds || paypalEnvironment === 'sandbox';
       if (simulated) {
         await storage.upsertSubscriber({
           ...subscriber,
@@ -397,8 +406,20 @@ app.post('/api/billing/portal', requireVerifiedEmail, async (_req, res) => {
     }
     if (subscriber.payment_provider === 'paypal') {
       const creds = await getPayPalCredentials();
-      if (!creds || isTestPayPalCredentials(creds.clientId) || subscriber.provider_subscription_id === 'pp-sim-subscription') {
+      if (!creds || subscriber.provider_subscription_id === 'pp-sim-subscription') {
         res.json({ ok: true, mode: 'simulated', url: `${appUrl()}/app?portal=simulated` });
+        return;
+      }
+      const paypalEnvironment = await detectPayPalEnvironment(creds.clientId, creds.clientSecret);
+      if (paypalEnvironment === 'sandbox') {
+        res.json({ ok: true, mode: 'simulated', url: `${appUrl()}/app?portal=simulated` });
+        return;
+      }
+      if (paypalEnvironment === 'invalid') {
+        res.status(503).json({
+          error:
+            'PayPal refused the configured credentials (the sandbox and the live token endpoint both answered 401).',
+        });
         return;
       }
       res.json({ ok: true, mode: 'live', url: 'https://www.paypal.com/myaccount/autopay/' });
@@ -728,27 +749,12 @@ app.post('/api/admin/setup/paypal', async (req, res) => {
   }
 });
 
-/** Step 4 — Wise Business + Payoneer: read-only balances for the KPI strip. */
-app.post('/api/admin/setup/wise', async (req, res) => {
-  try {
-    const { apiToken, payoneerReference } = req.body ?? {};
-    if (typeof apiToken !== 'string' || !apiToken.trim()) {
-      res.status(400).json({ error: 'Provide a read-only Wise API Token.' });
-      return;
-    }
-    const balances = await fetchWiseBalances(apiToken.trim());
-    await saveEncryptedConfig(
-      'wise',
-      { apiToken: apiToken.trim(), payoneerReference: typeof payoneerReference === 'string' ? payoneerReference : '' },
-      'connected'
-    );
-    res.json({ ok: true, ...balances });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Wise setup failed' });
-  }
-});
+/**
+ * ABSENCE (owner decision, 2026-12-22): there is no /api/admin/setup/wise route.
+ * Wise and Payoneer are backend settlement rails behind Stripe and PayPal and need no setup.
+ */
 
-/** Step 5 — Email Engine: save key + Send Test Alert Email. */
+/** Step 4 — Email Engine: save key + Send Test Alert Email. */
 app.post('/api/admin/setup/email', async (req, res) => {
   try {
     const { apiKey, webhookUrl } = req.body ?? {};

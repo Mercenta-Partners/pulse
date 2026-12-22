@@ -12,8 +12,8 @@ points the name at the server): an "A" record pointing pulse → 213.188.198.199
 - [x] Phase 2 — `pulse.*` Postgres schema + dual storage adapter (`server/db.ts`,
       in-memory fallback, AES-256-GCM credential encryption) — DONE
 - [x] Phase 3 — Admin wiring: no preview bypass exists; `/api/admin/*` gated by
-      SUPER_ADMIN_EMAIL + password/OTP + signed HTTP-only JWT; 5-step Setup
-      Wizard endpoints (SP-API / Stripe / PayPal / Wise / Email) save AES-256
+      SUPER_ADMIN_EMAIL + password/OTP + signed HTTP-only JWT; 4-step Setup
+      Wizard endpoints (SP-API / Stripe / PayPal / Email) save AES-256
       encrypted keys and provision live (or simulate on test keys); KPI strip,
       subscriber actions (VAT toggle, grant free, suspend, 1-click refund via
       real Stripe/PayPal refund APIs), leads promote — DONE
